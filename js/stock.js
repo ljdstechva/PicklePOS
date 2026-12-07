@@ -48,7 +48,8 @@
     U.$('#sk-grid', el).innerHTML = list.length ? list.map((i) => {
       const cat = POS.catById(i.categoryId);
       return '<div class="stock-card' + (i.soldOut ? ' is-out' : '') + '" data-id="' + i.id + '"><div class="ph sc-ph">' + POS.photoHTML(i) + '</div>' +
-        '<div class="sc-main"><b>' + U.esc(i.name) + '</b><small>' + U.esc(cat ? cat.name : '') + '</small>' + POS.stockSwitch(i) + '</div></div>';
+        '<div class="sc-main"><b>' + U.esc(i.name) + '</b><small>' + U.esc(cat ? cat.name : '') +
+        (i.perPiece ? ' &middot; <b class="pcs ' + POS.stockLevel(i) + '">' + (+i.onHand || 0) + ' pcs</b>' : '') + '</small>' + POS.stockSwitch(i) + '</div></div>';
     }).join('') : '<div class="empty" style="grid-column:1/-1">' + (outOnly ? 'Everything is in stock.' : 'No items found.') + '</div>';
   }
 

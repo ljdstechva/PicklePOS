@@ -9,6 +9,7 @@
     { k: 'tabs', label: 'Open tabs', hint: 'order now, pay later' },
     { k: 'kitchen', label: 'Kitchen screen' },
     { k: 'stock', label: 'Stock', hint: 'mark items out of stock' },
+    { k: 'inventory', label: 'Inventory', hint: 'piece counts, deliveries, restock list' },
     { k: 'courts', label: 'Courts', hint: 'timers & bookings' },
     { k: 'history', label: 'Sales history', hint: 'reprint receipts' },
     { k: 'reports', label: 'Reports', hint: 'sales totals, Z-reading' },

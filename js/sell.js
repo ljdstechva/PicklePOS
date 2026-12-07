@@ -109,7 +109,17 @@
     });
   }
 
-  POS.stockBadge = (item) => (item.soldOut ? '<span class="stock zero">Out of stock</span>' : '');
+  // Tile badge: "Out of stock", or for items counted per piece how many are left (amber when low).
+  // left = pieces still free for this order (POS.stockLeft); defaults to the count.
+  POS.stockBadge = function (item, left) {
+    if (item.soldOut) return '<span class="stock zero">Out of stock</span>';
+    if (!item.perPiece) return '';
+    const n = Math.max(0, left == null ? +item.onHand || 0 : left);
+    if (n <= 0) return '<span class="stock zero">Out of stock</span>';
+    return '<span class="stock' + (n <= (+item.reorderAt || 0) ? ' low' : '') + '">' + n + ' left</span>';
+  };
+  // Message when no more of an item can be added
+  const noMore = (item) => (item.perPiece && !item.soldOut && (+item.onHand || 0) > 0 ? 'No more ' + item.name + ' in stock' : item.name + ' is out of stock');
 
   POS.photoHTML = function (item) {
     return item.photo ? '<img src="' + item.photo + '" alt="">' :
@@ -156,11 +166,14 @@
     }
     const inCart = cartQty();
     grid.classList.toggle('anim', !!animate);
-    grid.innerHTML = items.map((i, n) => '<div class="tile' + (POS.available(i) <= 0 ? ' out' : '') + (inCart[i.id] ? ' in' : '') + '" data-id="' + i.id + '"' +
+    grid.innerHTML = items.map((i, n) => {
+      const left = POS.stockLeft(i, POS.cart);
+      return '<div class="tile' + (left <= 0 ? ' out' : '') + (inCart[i.id] ? ' in' : '') + '" data-id="' + i.id + '"' +
       (animate && n < 30 ? ' style="--i:' + n + '"' : '') + '>' +
-      '<div class="ph">' + POS.photoHTML(i) + POS.stockBadge(i) + qtyBadge(inCart[i.id]) + '</div>' +
+      '<div class="ph">' + POS.photoHTML(i) + POS.stockBadge(i, left) + qtyBadge(inCart[i.id]) + '</div>' +
       '<div class="t-name">' + U.esc(i.name) + '</div><div class="t-foot"><span class="t-price">' + U.money(i.price) + '</span>' +
-      '<span class="t-add">+</span></div></div>').join('');
+      '<span class="t-add">+</span></div></div>';
+    }).join('');
   }
 
   // A small copy of the tile's picture flies into the order line
@@ -189,15 +202,16 @@
     if (!t) return;
     const old = U.$('.stock', t);
     if (old) old.remove();
-    U.$('.ph', t).insertAdjacentHTML('beforeend', POS.stockBadge(item));
-    t.classList.toggle('out', POS.available(item) <= 0);
+    const left = POS.stockLeft(item, POS.cart);
+    U.$('.ph', t).insertAdjacentHTML('beforeend', POS.stockBadge(item, left));
+    t.classList.toggle('out', left <= 0);
   }
 
   function addItem(item, tile) {
     if (!item) return;
-    if (POS.available(item) < 1) {
+    if (POS.stockLeft(item, POS.cart) < 1) {
       if (tile) { tile.classList.remove('shake'); void tile.offsetWidth; tile.classList.add('shake'); }
-      return U.toast(item.name + ' is out of stock', 'error');
+      return U.toast(noMore(item), 'error');
     }
     const o = POS.cart;
     const l = o.lines.find((x) => x.kind === 'item' && x.itemId === item.id && !x.note && x.price === item.price);
@@ -301,7 +315,7 @@
     const l = lineEl ? o.lines.find((x) => x.id === lineEl.getAttribute('data-lid')) : null;
     if (a === 'inc' && l) {
       const item = POS.itemById(l.itemId);
-      if (item && POS.available(item) < 1) return U.toast(item.name + ' is out of stock', 'error');
+      if (item && POS.stockLeft(item, o) < 1) return U.toast(noMore(item), 'error');
       l.qty++;
       POS.cartDirty = true;
       POS.sound('add');
@@ -392,7 +406,11 @@
             const q = Math.floor(+U.$('#lm-qty', body).value);
             if (!(q >= 1)) { U.toast('Quantity must be at least 1', 'error'); return false; }
             const item = POS.itemById(l.itemId);
-            if (item && item.soldOut && q > l.qty) { U.toast(item.name + ' is out of stock', 'error'); return false; }
+            const left = item ? POS.stockLeft(item, POS.cart) : Infinity;
+            if (item && q > l.qty && left < q - l.qty) {
+              U.toast(item.soldOut || !item.perPiece ? item.name + ' is out of stock' : 'Only ' + (l.qty + Math.max(0, left)) + ' ' + item.name + ' in stock', 'error');
+              return false;
+            }
             l.qty = q;
             l.sent = Math.min(l.sent || 0, q);
             l.note = note.value.trim();

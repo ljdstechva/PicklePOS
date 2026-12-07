@@ -20,8 +20,9 @@
   }
 
   // Is the court already taken between start and end? (end = Infinity for a running timer)
+  // Paid bookings still to come count too (POS.courtOrders).
   POS.courtConflict = function (courtId, start, end, ignoreLineId) {
-    for (const o of S.open) {
+    for (const o of POS.courtOrders()) {
       for (const l of o.lines) {
         if (l.kind !== 'court' || l.courtId !== courtId || l.id === ignoreLineId) continue;
         const ls = l.start, le = l.mode === 'fixed' ? l.end : (l.end || Infinity);
@@ -30,6 +31,16 @@
       }
     }
     return null;
+  };
+
+  // The next booked block on a court that starts at or after "from" -> { order, line } or null
+  POS.nextBooking = function (courtId, from) {
+    let best = null;
+    POS.courtOrders().forEach((o) => o.lines.forEach((l) => {
+      if (l.kind !== 'court' || l.mode !== 'fixed' || l.courtId !== courtId || l.start < from) return;
+      if (!best || l.start < best.line.start) best = { order: o, line: l };
+    }));
+    return best;
   };
 
   /* ---------- start a timer / book hours ---------- */
@@ -52,7 +63,8 @@
         '<label class="f" id="sc-name-wrap">Customer / tab name<input id="sc-name" type="text" placeholder="e.g. Juan, Saturday group" autofocus></label>') +
       '<div class="muted small" id="sc-info"></div></div>');
     const f = (id) => U.$('#' + id, body);
-    f('sc-start').value = U.timeInput(Date.now());
+    f('sc-start').value = U.timeInput(opts.start || Date.now());
+    if (opts.name && f('sc-name')) f('sc-name').value = opts.name;
 
     function draw() {
       const info = [];
@@ -86,14 +98,16 @@
       buttons: [{ label: 'Cancel' }, {
         id: 'sc-ok', label: 'Start', cls: 'primary', onClick: async () => {
           const court = courts.find((c) => c.id === courtId);
-          let start = U.fromTimeInput(f('sc-start').value, Date.now());
+          let start = U.fromTimeInput(f('sc-start').value, opts.start || Date.now());
           // A time typed far ahead of "now" with the timer most likely meant yesterday is not supported; keep same-day.
           const hrs = +f('sc-hrs').value;
           if (mode === 'fixed' && !(hrs > 0)) { U.toast('Enter the number of hours', 'error'); return false; }
           if (mode === 'timer' && start > Date.now() + 60000) { U.toast('A timer cannot start in the future. Use "Book fixed hours" for reservations.', 'error'); return false; }
           const end = mode === 'fixed' ? start + Math.round(hrs * 60) * 60000 : Infinity;
-          const clash = POS.courtConflict(courtId, start, end);
+          // A timer only needs the court to be free now; a booking later on is shown as a reminder below
+          const clash = POS.courtConflict(courtId, start, mode === 'fixed' ? end : start + 60000);
           if (clash) { U.toast(court.name + ' is already in use by ' + clash.name + ' at that time', 'error'); return false; }
+          const next = mode === 'timer' ? POS.nextBooking(courtId, start) : null;
           const name = f('sc-name') ? f('sc-name').value.trim() : '';
           let o;
           if (cart) {
@@ -111,6 +125,7 @@
           o.status = 'open';
           await commit(o);
           U.toast(court.name + (mode === 'timer' ? ' timer started for ' : ' booked for ') + o.name, 'ok');
+          if (next) U.toast(court.name + ' is booked from ' + U.fmtTime(next.line.start) + ' by ' + next.order.name + '. Stop the timer before then.', 'warn');
           if (opts.onDone) opts.onDone(o);
         }
       }]
@@ -199,6 +214,54 @@
     U.toast(l.name + ' extended by ' + minutes + ' min', 'ok');
   };
 
+  /* ---------- a booking that was paid in advance ---------- */
+  // Shows when and how it was paid, reprints the receipt, and moves it to another time or court
+  // (same length, so the amount paid stays right). Cancelling = void the sale in History.
+  POS.paidBookingModal = function (orderId, lineId) {
+    const o = S.booked.find((x) => x.id === orderId);
+    const l = o && o.lines.find((x) => x.id === lineId);
+    if (!l) return U.toast('That booking is no longer on the list', 'error');
+    const t = o.totals || C.totals(o);
+    const paidWith = (o.payments || []).map((p) => U.esc(p.method) + (p.ref ? ' #' + U.esc(p.ref) : '')).join(' + ');
+    const courts = S.settings.courts.slice();
+    if (!courts.some((c) => c.id === l.courtId)) courts.unshift({ id: l.courtId, name: l.name });
+    const body = U.h('<div><p><b>' + U.esc(o.name) + '</b> &middot; Order #' + o.no + ' <span class="tag paid">PAID</span></p>' +
+      '<p>' + U.esc(l.name) + ': <b>' + U.fmtTime(l.start) + ' - ' + U.fmtTime(l.end) + '</b> (' + U.fmtDur(l.minutes) + ')' +
+      (U.dayKey(l.start) !== U.dayKey() ? ', ' + U.fmtDate(l.start) : '') + '<br><span class="muted">Paid ' + U.money(t.total) + ' on ' +
+      U.fmtDT(o.paidAt) + (o.paidBy ? ' by ' + U.esc(o.paidBy) : '') + (paidWith ? ' &middot; ' + paidWith : '') + '</span></p>' +
+      '<div class="f-label">Move this booking (same length, already paid)</div><div class="row2">' +
+      '<label class="f">Court<select id="pb-court">' + courts.map((c) => '<option value="' + c.id + '">' + U.esc(c.name) + '</option>').join('') + '</select></label>' +
+      '<label class="f">Start time<input id="pb-start" type="time"></label></div>' +
+      '<p class="muted small">' + (POS.can('courtEdit') ? '' : 'Moving a paid booking needs owner approval. ') +
+      'To cancel and refund it, void the sale in History.</p></div>');
+    const sel = U.$('#pb-court', body), inp = U.$('#pb-start', body);
+    sel.value = l.courtId;
+    inp.value = U.timeInput(l.start);
+    U.modal({
+      title: 'Paid booking', body: body,
+      buttons: [{ label: 'Reprint Receipt', onClick: () => { POS.print.receipt(o, { reprint: true }); return false; } }, {
+        label: 'Save Move', onClick: async () => {
+          const courtId = sel.value;
+          const start = U.fromTimeInput(inp.value, l.start);
+          if (start === l.start && courtId === l.courtId) return;   // nothing changed
+          const end = start + l.minutes * 60000;
+          if (end <= Date.now()) { U.toast('That time is already over', 'error'); return false; }
+          const clash = POS.courtConflict(courtId, start, end, l.id);
+          if (clash) { U.toast('That time overlaps ' + clash.name + '\'s court time', 'error'); return false; }
+          if (!(await POS.requireOwner('move a paid booking', 'courtEdit'))) return false;
+          const court = S.settings.courts.find((c) => c.id === courtId);
+          l.start = start;
+          l.end = end;
+          l.courtId = courtId;
+          if (court) l.name = court.name;
+          await POS.saveOrder(o);
+          U.toast(o.name + ' moved to ' + l.name + ', ' + U.fmtTime(start) + ' - ' + U.fmtTime(end), 'ok');
+          refreshView();
+        }
+      }, { label: 'Close', cls: 'primary' }]
+    });
+  };
+
   POS.openTab = async function (id) {
     if (POS.cart && POS.cart.id !== id && POS.cartDirty && POS.cart.lines.length) {
       if (!(await U.confirm('The current order has unsaved changes. Discard them and open this tab?', 'Discard & Open', true))) return false;
@@ -216,7 +279,7 @@
     return S.settings.courts.map((c) => {
       const s = POS.courtSession(c.id);
       return s ? s.line.id : '-';
-    }).join('|') + '#' + S.open.length;
+    }).join('|') + '#' + S.open.length + '/' + S.booked.length;
   }
 
   // Progress bar + helper text: when the next billing block starts (timer) or when the booking ends (fixed)
@@ -281,34 +344,38 @@
           '<div class="cc-actions"><button class="btn primary lg" data-a="start" data-c="' + c.id + '">Start Timer</button>' +
           '<button class="btn lg" data-a="book" data-c="' + c.id + '">Book Hours</button></div></div>';
       }
-      const l = ses.line, o = ses.order, r = C.court(l, now), fixed = l.mode === 'fixed';
-      return '<div class="card court-card busy enter" data-o="' + o.id + '" data-l="' + l.id + '"><div class="cc-head"><h3>' + U.esc(c.name) +
+      const l = ses.line, o = ses.order, r = C.court(l, now), fixed = l.mode === 'fixed', paid = o.status === 'paid';
+      return '<div class="card court-card busy enter" data-o="' + o.id + '" data-l="' + l.id + '"' + (paid ? ' data-paid="1"' : '') + '><div class="cc-head"><h3>' + U.esc(c.name) +
         '</h3><span class="pill busy"><i class="dot live-dot"></i>' + (fixed ? 'Booked' : 'In use') + '</span></div>' +
-        '<div class="cc-who">' + U.esc(o.name) + ' <span class="muted">&middot; Tab #' + o.no + '</span></div>' +
+        '<div class="cc-who">' + U.esc(o.name) + ' <span class="muted">&middot; ' + (paid ? 'Order #' + o.no + '</span> <span class="tag paid">PAID</span>' : 'Tab #' + o.no + '</span>') + '</div>' +
         '<div class="muted small">' + (fixed ? 'Time left' : 'Playing time') + '</div>' +
         '<div class="court-timer" data-timer data-court="' + c.id + '">' + (fixed ? U.fmtClock(l.end - now) : U.fmtClock(now - l.start)) + '</div>' +
         '<div class="cc-meta">' + (fixed ? U.fmtTime(l.start) + ' - ' + U.fmtTime(l.end) : 'Started ' + U.fmtTime(l.start)) +
         ' &middot; Billed <span data-billed>' + U.fmtDur(r.billed) + '</span> &middot; <b data-amt>' + U.money(r.amount) + '</b></div>' +
         bar(progress(l, now)) +
-        '<div class="cc-actions">' + (fixed ? '<button class="btn lg" data-a="ext30">+30 min</button><button class="btn lg" data-a="ext60">+1 hour</button>' :
-          '<button class="btn danger lg" data-a="stop">Stop Timer</button>') +
-        '<button class="btn lg" data-a="open">Open Tab</button><button class="btn lg" data-a="opts" title="Change times">&#8942;</button></div></div>';
+        '<div class="cc-actions">' + (paid ? '<button class="btn lg" data-a="extend" title="Book more time after this, on a new tab">Add Time</button>' +
+          '<button class="btn lg" data-a="pinfo">Details</button>' :
+          (fixed ? '<button class="btn lg" data-a="ext30">+30 min</button><button class="btn lg" data-a="ext60">+1 hour</button>' :
+            '<button class="btn danger lg" data-a="stop">Stop Timer</button>') +
+          '<button class="btn lg" data-a="open">Open Tab</button><button class="btn lg" data-a="opts" title="Change times">&#8942;</button>') + '</div></div>';
     }).join('') || '<div class="empty">No courts set up yet. Add them in Settings.</div>';
 
     const up = [];
-    S.open.forEach((o) => o.lines.forEach((l) => {
+    POS.courtOrders().forEach((o) => o.lines.forEach((l) => {
       if (l.kind !== 'court') return;
       const active = l.mode === 'fixed' ? l.end > now : !l.end;
       if (active) up.push({ o: o, l: l });
     }));
     up.sort((a, b) => a.l.start - b.l.start);
-    U.$('#ct-up', el).innerHTML = up.length ? '<table class="tbl"><thead><tr><th>Court</th><th>Customer</th><th>Time</th><th>Type</th><th class="right">Amount</th></tr></thead><tbody>' +
+    U.$('#ct-up', el).innerHTML = up.length ? '<table class="tbl"><thead><tr><th>Court</th><th>Customer</th><th>Time</th><th>Type</th><th>Payment</th><th class="right">Amount</th></tr></thead><tbody>' +
       up.map((x) => {
-        const r = C.court(x.l, now);
-        return '<tr class="click" data-open="' + x.o.id + '"><td>' + U.esc(x.l.name) + '</td><td>' + U.esc(x.o.name) + ' <span class="muted">#' + x.o.no + '</span></td><td>' +
-          U.fmtTime(x.l.start) + (x.l.mode === 'fixed' ? ' - ' + U.fmtTime(x.l.end) : ' - now') + '</td><td>' +
+        const r = C.court(x.l, now), paid = x.o.status === 'paid';
+        const day = U.dayKey(x.l.start) !== U.dayKey(now) ? ' <span class="muted small">' + U.fmtDate(x.l.start) + '</span>' : '';
+        return '<tr class="click" ' + (paid ? 'data-paid="' + x.o.id + '" data-l="' + x.l.id + '"' : 'data-open="' + x.o.id + '"') + '><td>' + U.esc(x.l.name) + '</td><td>' +
+          U.esc(x.o.name) + ' <span class="muted">#' + x.o.no + '</span></td><td>' +
+          U.fmtTime(x.l.start) + (x.l.mode === 'fixed' ? ' - ' + U.fmtTime(x.l.end) : ' - now') + day + '</td><td>' +
           (x.l.mode === 'fixed' ? (x.l.start > now ? '<span class="tag">Upcoming</span>' : '<span class="tag open">Booked</span>') : '<span class="tag open">Timer</span>') +
-          '</td><td class="right">' + U.money(r.amount) + '</td></tr>';
+          '</td><td>' + (paid ? '<span class="tag paid">PAID</span>' : '<span class="tag open">Not paid</span>') + '</td><td class="right">' + U.money(r.amount) + '</td></tr>';
       }).join('') + '</tbody></table>' : '<p class="muted">No active or upcoming court bookings.</p>';
     POS.updateBadges();
   }
@@ -316,6 +383,8 @@
   function onClick(e) {
     const row = e.target.closest('[data-open]');
     if (row) return POS.openTab(row.getAttribute('data-open'));
+    const prow = e.target.closest('tr[data-paid]');
+    if (prow) return POS.paidBookingModal(prow.getAttribute('data-paid'), prow.getAttribute('data-l'));
     const b = e.target.closest('[data-a]');
     if (!b) return;
     const a = b.getAttribute('data-a');
@@ -328,6 +397,12 @@
     else if (a === 'opts') POS.courtLineModal(oid, lid);
     else if (a === 'ext30') POS.extendCourt(oid, lid, 30);
     else if (a === 'ext60') POS.extendCourt(oid, lid, 60);
+    else if (a === 'pinfo') POS.paidBookingModal(oid, lid);
+    else if (a === 'extend') {
+      // More time after a paid booking goes on a new tab, starting when the paid time ends
+      const ses = S.booked.find((x) => x.id === oid), l = ses && ses.lines.find((x) => x.id === lid);
+      if (l) POS.startCourt({ courtId: l.courtId, mode: 'fixed', start: l.end, name: ses.name });
+    }
   }
 
   /* ---------- Open Tabs screen ---------- */

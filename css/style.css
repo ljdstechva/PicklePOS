@@ -509,3 +509,23 @@ label.inline input { width: auto; }
 /* ---------- lite mode: no shadows or blur anywhere (paired with no-anim) ---------- */
 html.lite *, html.lite *::before, html.lite *::after { box-shadow: none !important; text-shadow: none !important; backdrop-filter: none !important; filter: none !important; }
 html.lite .card, html.lite .modal, html.lite .toast { border-color: var(--line); }
+
+/* ---------- inventory: items counted per piece (1.5.0) ---------- */
+.badge.warn { background: #ffb020; color: #3d2a00; }
+.pcs.ok { color: var(--ok); }
+.pcs.low { color: var(--warn); }
+.pcs.out { color: var(--danger); }
+.pp-box { margin: 10px 0 0; padding: 12px 14px; }
+.pp-box > .chk { margin: 0 0 8px; }
+.iv-bar { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.iv-bar .seg { margin-bottom: 8px; }
+.iv-bar .seg button { flex: none; padding: 8px 14px; }
+.iv-tbl td { vertical-align: middle; }
+.iv-item { display: flex; align-items: center; gap: 10px; }
+.iv-item small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
+.iv-ph { width: 40px; height: 40px; padding-top: 0; border-radius: 10px; flex: none; }
+.iv-ph .ph-ph { font-size: 14px; }
+.iv-n { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.iv-n.low { color: var(--warn); }
+.iv-n.out { color: var(--danger); }
+.iv-btns { white-space: nowrap; }

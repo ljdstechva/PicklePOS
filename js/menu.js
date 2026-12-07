@@ -57,6 +57,7 @@
       return '<div class="card item-row' + (i.active === false ? ' inactive' : '') + '" data-id="' + i.id + '">' +
         '<div class="ir-ph ph">' + POS.photoHTML(i) + '</div><div class="ir-main"><b>' + U.esc(i.name) + '</b>' +
         '<div class="muted small">' + U.esc(cat ? cat.name : 'No category') + (i.kitchen ? ' &middot; goes to kitchen' : '') +
+        (i.perPiece ? ' &middot; <b class="pcs ' + POS.stockLevel(i) + '">' + (+i.onHand || 0) + ' pcs</b>' : '') +
         (i.active === false ? ' &middot; <b>hidden</b>' : '') + '</div></div>' +
         '<div class="ir-price">' + U.money(i.price) + '</div>' + POS.stockSwitch(i, 'ir-stock') +
         '<div class="ir-btns"><button class="btn sm" data-a="edit">Edit</button></div></div>';
@@ -133,7 +134,13 @@
       '</select></label></div>' +
       '<label class="chk"><input type="checkbox" id="i-kitchen"> Send to the kitchen (food/drinks that need preparing)</label>' +
       '<label class="chk"><input type="checkbox" id="i-out"> Out of stock right now (cannot be ordered)</label>' +
-      '<label class="chk"><input type="checkbox" id="i-active"> Show on the Sell screen</label></div>');
+      '<label class="chk"><input type="checkbox" id="i-active"> Show on the Sell screen</label>' +
+      '<div class="card soft pp-box"><label class="chk switch"><input type="checkbox" id="i-pp"><span class="sw"></span> <b>Count per piece</b>' +
+      ' <span class="muted small">(Inventory: bottled drinks, balls, paddles...)</span></label>' +
+      '<div id="i-pp-on"><div class="row2"><label class="f">Pieces on hand now<input id="i-onhand" type="number" min="0" step="1"></label>' +
+      '<label class="f">Restock when down to<input id="i-reorder" type="number" min="0" step="1"></label></div>' +
+      '<p class="muted small" style="margin:0">Each tab or sale takes pieces off the count, and at 0 the item cannot be sold. ' +
+      'Removed items and voids put them back. The <b>Inventory</b> screen lists what to restock.</p></div></div></div>');
     const f = (id) => U.$('#' + id, body);
     f('i-name').value = it.name;
     f('i-price').value = it.price;
@@ -141,6 +148,13 @@
     f('i-kitchen').checked = !!it.kitchen;
     f('i-out').checked = !!it.soldOut;
     f('i-active').checked = it.active !== false;
+    const shownOnHand = it.perPiece ? (+it.onHand || 0) : '';
+    f('i-pp').checked = !!it.perPiece;
+    f('i-onhand').value = shownOnHand;
+    f('i-reorder').value = it.reorderAt != null ? it.reorderAt : 5;
+    const drawPP = () => f('i-pp-on').classList.toggle('hidden', !f('i-pp').checked);
+    f('i-pp').onchange = () => { drawPP(); if (f('i-pp').checked && f('i-onhand').value === '') f('i-onhand').focus(); };
+    drawPP();
     const drawPhoto = () => { f('i-photo').innerHTML = it.photo ? '<img src="' + it.photo + '">' : '<span class="muted small">No photo</span>'; };
     drawPhoto();
     f('i-nophoto').onclick = () => { it.photo = ''; drawPhoto(); };
@@ -166,6 +180,22 @@
         const name = f('i-name').value.trim(), price = +f('i-price').value;
         if (!name) { U.toast('Enter the item name', 'error'); return false; }
         if (!(price >= 0) || f('i-price').value === '') { U.toast('Enter a valid price', 'error'); return false; }
+        const pp = f('i-pp').checked;
+        const n = Math.floor(+f('i-onhand').value), re = Math.floor(+f('i-reorder').value || 0);
+        if (pp && (f('i-onhand').value === '' || !(n >= 0))) { U.toast('Enter how many pieces are on hand now', 'error'); f('i-onhand').focus(); return false; }
+        if (pp && !(re >= 0)) { U.toast('Enter when to restock (0 or more)', 'error'); return false; }
+        // Sales may have changed the count while this window was open: keep the live count unless it was edited here
+        const live = POS.itemById(it.id);
+        const wasCounted = !!(live && live.perPiece);
+        const liveOnHand = wasCounted ? (+live.onHand || 0) : 0;
+        it.perPiece = pp;
+        if (pp) {
+          it.reorderAt = re;
+          it.onHand = (wasCounted && f('i-onhand').value === String(shownOnHand)) ? liveOnHand : n;
+        }
+        const countLog = pp && !wasCounted ? [it.onHand, 'Counting started (Menu)'] :
+          pp && it.onHand !== liveOnHand ? [it.onHand - liveOnHand, 'Count changed in Menu'] :
+            !pp && wasCounted ? [0, 'Counting stopped (Menu)'] : null;
         it.name = name;
         it.price = U.r2(price);
         it.categoryId = f('i-cat').value;
@@ -177,6 +207,8 @@
         if (idx >= 0) S.items[idx] = it; else S.items.push(it);
         if (changed && !isNew) await POS.setSoldOut(it, out);
         else { it.soldOut = out; await POS.db.put('items', it); }
+        if (countLog) await POS.logStock(it, countLog[0], countLog[1]);
+        POS.updateBadges();
         U.toast(isNew ? it.name + ' added' : 'Saved', 'ok');
         draw();
       }
@@ -188,6 +220,7 @@
   const stockChange = (r) => ('out' in r ? (r.out ? '<span class="neg"><b>Marked out of stock</b></span>' : '<span class="pos"><b>Back in stock</b></span>') :
     (r.delta > 0 ? '+' : '') + r.delta + ' (count ' + r.after + ') ' + U.esc(r.reason || ''));
 
+  POS.stockLogModal = () => stockLog();
   async function stockLog() {
     const rows = (await POS.db.all('stocklog')).sort((a, b) => b.ts - a.ts).slice(0, 300);
     U.modal({

@@ -106,7 +106,9 @@ STEP 5 - Add your menu with photos
     - Untick "Show on the Sell screen" to hide an item without
       deleting it (e.g. out of season).
   Categories: add, rename and reorder them on the left.
-  Each item has an In stock / Out of stock switch (no counting).
+  Each item has an In stock / Out of stock switch. For things you
+  count (bottled drinks, balls, paddles), also turn on "Count per
+  piece" in the item's Edit window: see INVENTORY below.
 
 
 ---------------------------------------------------------------------
@@ -148,6 +150,23 @@ DAILY USE
     Menu > Stock History shows who changed what. Reports > "Out of
     Stock List" prints a list for restocking.
 
+  INVENTORY (piece counts and restocking)
+    Turn it on per item: Menu > Edit the item > "Count per piece",
+    then enter the pieces on hand now and when to restock (e.g.
+    restock when down to 5). Only counted items appear in Inventory.
+    - Every saved tab and sale takes pieces off the count. Removing
+      an item from a tab, or voiding a sale, puts them back.
+    - The Sell screen shows "N left" on the item. At 0 it shows
+      "Out of stock" and cannot be ordered.
+    - Inventory (left side bar): "+ Receive" when a delivery comes
+      in, "Count" after a physical count (type the real number and
+      a reason). "To restock" shows only low and empty items.
+    - "Restock List" prints the list for logistics. "Export" saves
+      a spreadsheet (CSV). "Stock History" shows every change and
+      who made it.
+    - The number on the Inventory button = items at or below their
+      restock level.
+
   COURT RENTAL
     Courts > "Start Timer" when players start, or "Book Hours" for a
     fixed reservation. Press "Stop Timer" when they finish; the court
@@ -157,6 +176,14 @@ DAILY USE
     every 30 min, with 5 min grace. The Courts page shows the rule.
     Forgot to start the timer? Change the start time in the Start
     Timer window, or ask the owner to edit it (the 3-dot button).
+    Paid in advance? A paid booking stays on the Courts screen with
+    a PAID tag until its time is over. Tap it under "Active &
+    upcoming bookings" (or press Details on the court) to see how it
+    was paid, reprint the receipt, or move it to another court or
+    time (owner PIN). "Add Time" books extra time right after it on
+    a new tab. To cancel and refund it, void the sale in History.
+    A walk-in timer can start on a court that is booked later in the
+    day; the app warns you to stop it before the booking starts.
 
   SENIOR CITIZEN / PWD DISCOUNT
     Discount > Senior Citizen or PWD > enter total guests, how many
@@ -267,8 +294,9 @@ STAFF & ACCESS
   Owner:    everything.
   Employee: only what the owner ticks in Settings > Staff & PINs >
             Edit. "Standard" = Take orders, Open tabs, Kitchen screen,
-            Stock. Other screens: Courts, Sales history, Reports,
-            Menu, Settings.
+            Stock. Other screens: Inventory, Courts, Sales history,
+            Reports, Menu, Settings. Tick "Inventory" for the person
+            who handles deliveries and restocking.
   Extra permissions (otherwise they ask for the owner PIN): void
   sales & tabs, custom discounts, change/remove court time, change
   prices on an order.

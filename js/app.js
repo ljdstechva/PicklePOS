@@ -2,9 +2,9 @@
 (function (POS) {
   'use strict';
   const U = POS.util;
-  const S = POS.state = { settings: null, users: [], categories: [], items: [], open: [], user: null, view: null };
+  const S = POS.state = { settings: null, users: [], categories: [], items: [], open: [], booked: [], user: null, view: null };
   POS.views = {};
-  POS.VIEW_ORDER = ['sell', 'kitchen', 'tabs', 'courts', 'messenger', 'stock', 'history', 'reports', 'menu', 'settings'];
+  POS.VIEW_ORDER = ['sell', 'kitchen', 'tabs', 'courts', 'messenger', 'stock', 'inventory', 'history', 'reports', 'menu', 'settings'];
   // Messenger is still being set up: the tab stays visible but greyed out until this is true
   POS.MESSENGER_ENABLED = false;
 
@@ -120,6 +120,7 @@
     menu: '<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3.5v2.5M11 3.5v2.5"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
     stock: '<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/>',
+    inventory: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M8.5 10l1.5 1.5L13 8.5M8.5 16l1.5 1.5L13 14.5M15 10.5h1.5M15 16.5h1.5"/>',
     messenger: '<path d="M12 3.5c-4.8 0-8.5 3.5-8.5 7.8 0 2.4 1.2 4.6 3.1 6.1V21l3.2-1.8c.7.2 1.4.3 2.2.3 4.8 0 8.5-3.5 8.5-7.8S16.8 3.5 12 3.5z"/><path d="M7.3 13.2l2.9-3.1 2.4 1.9 3.9-3.3"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'
   };
@@ -162,6 +163,7 @@
     S.items = await POS.db.all('items');
     await migrateStock();
     S.open = await POS.db.byIndex('orders', 'status', 'open');
+    await POS.loadBooked();
     if (POS.loadTickets) await POS.loadTickets();
   };
 
@@ -425,7 +427,7 @@
   /* ---------- shell & navigation ---------- */
   const VIEW_LABELS = {
     sell: 'Sell', kitchen: 'Kitchen', tabs: 'Tabs', courts: 'Courts', messenger: 'Messenger', history: 'History',
-    stock: 'Stock', reports: 'Reports', menu: 'Menu', settings: 'Settings'
+    stock: 'Stock', inventory: 'Inventory', reports: 'Reports', menu: 'Menu', settings: 'Settings'
   };
 
   POS.renderShell = function () {
@@ -436,6 +438,7 @@
         (v === 'tabs' ? '<span class="badge" id="tabs-badge"></span>' : '') +
         (v === 'kitchen' ? '<span class="badge hot" id="kitchen-badge"></span>' : '') +
         (v === 'courts' ? '<span class="badge" id="courts-badge"></span>' : '') +
+        (v === 'inventory' ? '<span class="badge warn" id="inv-badge" style="display:none"></span>' : '') +
         (v === 'messenger' ? '<span class="badge hot" id="msg-badge" style="display:none"></span>' : '') + '</button>').join('') + '</nav>' +
       '<div class="rail-foot"><button class="btn sm warn hidden" id="backup-warn" title="Download a backup copy of your data">Backup due</button>' +
       '<button class="btn sm hidden" id="upd-btn" title="Check for a newer PicklePOS and install it">Update</button>' +
@@ -489,6 +492,13 @@
       cb.textContent = busy ? busy + '/' + S.settings.courts.length : '';
       cb.style.display = busy ? '' : 'none';
     }
+    const ib = document.getElementById('inv-badge');
+    if (ib && POS.needsRestock) {
+      const n = S.items.filter(POS.needsRestock).length;   // items at or below their restock level
+      ib.textContent = n || '';
+      ib.style.display = n ? '' : 'none';
+      ib.title = n ? n + ' item(s) to restock' : '';
+    }
     const bw = document.getElementById('backup-warn');
     if (bw) bw.classList.toggle('hidden', !(POS.isOwner() && Date.now() - (S.settings.lastBackup || 0) > 24 * 3600e3));
   };
@@ -513,7 +523,7 @@
   // Warn the counter when a booked court is about to end, and when its time is up
   const alerted = {};
   POS.courtAlerts = function (now) {
-    S.open.forEach((o) => o.lines.forEach((l) => {
+    POS.courtOrders().forEach((o) => o.lines.forEach((l) => {
       if (l.kind !== 'court' || l.mode !== 'fixed' || now < l.start) return;
       const left = l.end - now;
       const key = l.id + ':' + l.end;
@@ -537,10 +547,45 @@
     };
   };
 
-  // Which open order is using a court right now (timer running, or inside a booked block)
+  /* ---------- paid court bookings ----------
+     A booking paid in advance leaves the open tabs, but its court time is still to come. Such orders are
+     kept in S.booked (their ids in kv "bookings") until the booked time is over, so the Courts screen shows
+     them as PAID, other bookings cannot overlap them, and the 5-minute / time-up alerts still ring. */
+  POS.bookingEnd = function (o) {
+    let end = 0;
+    (o.lines || []).forEach((l) => { if (l.kind === 'court' && l.mode === 'fixed' && l.end > end) end = l.end; });
+    return end;
+  };
+  const saveBookedIds = () => POS.db.put('kv', { k: 'bookings', v: S.booked.map((o) => o.id) });
+  POS.loadBooked = async function () {
+    const now = Date.now();
+    const rec = await POS.db.get('kv', 'bookings');
+    let list = [];
+    if (rec) {
+      for (const id of rec.v || []) { const o = await POS.db.get('orders', id); if (o) list.push(o); }
+    } else {
+      // First start with this version (or an older backup restored): find bookings paid in the last 120 days
+      list = await POS.db.byIndex('orders', 'day', IDBKeyRange.lowerBound(U.dayKey(now - 120 * 864e5)));
+    }
+    S.booked = list.filter((o) => o.status === 'paid' && POS.bookingEnd(o) > now);
+    await saveBookedIds();
+  };
+  // Called for every saved order: keeps S.booked in step (paid with time to come = in; voided or over = out)
+  POS.trackBooking = async function (o) {
+    const now = Date.now();
+    const was = S.booked.some((x) => x.id === o.id);
+    S.booked = S.booked.filter((x) => x.id !== o.id && POS.bookingEnd(x) > now);
+    const is = o.status === 'paid' && POS.bookingEnd(o) > now;
+    if (is) S.booked.push(U.copy(o));
+    if (was || is) await saveBookedIds();
+  };
+  // Every order that holds court time: open tabs and paid bookings still to come
+  POS.courtOrders = () => S.open.concat(S.booked);
+
+  // Which order is using a court right now (timer running, or inside a booked block, paid or not)
   POS.courtSession = function (courtId, now) {
     now = now || Date.now();
-    for (const o of S.open) {
+    for (const o of POS.courtOrders()) {
       for (const l of o.lines) {
         if (l.kind !== 'court' || l.courtId !== courtId) continue;
         if (l.mode === 'fixed' ? now >= l.start && now < l.end : !l.end) return { order: o, line: l };
@@ -549,8 +594,9 @@
     return null;
   };
 
-  // Items are either in stock or marked "out of stock" (no counting)
-  POS.available = (item) => (item && item.soldOut ? 0 : Infinity);
+  // Pieces that can still be sold: 0 when marked out of stock; the count for items counted per piece
+  // (see inventory.js); otherwise unlimited
+  POS.available = (item) => (!item || item.soldOut ? 0 : item.perPiece ? Math.max(0, +item.onHand || 0) : Infinity);
 
   POS.setSoldOut = async function (item, out) {
     item.soldOut = !!out;
@@ -569,6 +615,8 @@
     await POS.db.put('orders', U.copy(o));
     S.open = S.open.filter((x) => x.id !== o.id);
     if (o.status === 'open') S.open.push(U.copy(o));
+    await POS.trackBooking(o);
+    if (POS.inventoryAfterSave) await POS.inventoryAfterSave(prev, o);
     if (POS.kitchenAfterSave) await POS.kitchenAfterSave(prev, o);
     POS.updateBadges();
     return o;

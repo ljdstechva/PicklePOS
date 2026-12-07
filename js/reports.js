@@ -215,7 +215,7 @@
 
   // Items currently marked out of stock (to restock / tell the supplier)
   function stockReport() {
-    const items = S.items.filter((i) => i.soldOut && i.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+    const items = S.items.filter((i) => POS.available(i) <= 0 && i.active !== false).sort((a, b) => a.name.localeCompare(b.name));
     const body = items.length ? '<table class="tbl"><thead><tr><th>Out of stock</th><th>Category</th></tr></thead><tbody>' +
       items.map((i) => '<tr><td>' + U.esc(i.name) + '</td><td>' + U.esc((POS.catById(i.categoryId) || {}).name || '') + '</td></tr>').join('') + '</tbody></table>' :
       '<p class="muted">Everything is in stock.</p>';
