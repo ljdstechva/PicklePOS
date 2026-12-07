@@ -4,7 +4,7 @@ Offline point-of-sale for a pickleball club with a small cafe. Runs on an old Wi
 
 - **Sell:** cafe orders with dish photos, open tabs, split payments (Cash, GCash, Maya, Bank Transfer), and the Senior/PWD 20% discount.
 - **Courts:** hourly court timers and bookings, with billing rules. Paid bookings stay listed (tagged PAID) until their time is over.
-- **Kitchen screen:** shows the orders to prepare, so the printer is used only for customer receipts.
+- **Kitchen screen:** shows the orders to prepare, so the printer is used only for customer receipts. Staff can reprint a paid receipt from here.
 - **Stock:** one tap marks an item **Out of stock**.
 - **Inventory:** turn on *Count per piece* for an item (Menu > Edit) to count pieces. Pieces come off when an item is ordered (one per piece; serving it in the kitchen doesn't take it off again), voids put them back, and the Inventory screen shows what to restock, with a printable restock list.
 - **Staff:** the owner and employees each have a PIN. The owner chooses what each employee can use. *Standard* employees can take orders and manage stock.

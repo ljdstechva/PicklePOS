@@ -112,13 +112,14 @@
   POS.views.kitchen = {
     render: function (root) {
       el = U.h('<div class="page kitchen"><div class="page-head"><h2>Kitchen</h2><div class="k-counts" id="k-counts"></div>' +
-        '<button class="btn" id="k-served">Recently Served</button></div><div id="k-off"></div>' +
+        '<button class="btn" id="k-reprint">Reprint Receipt</button><button class="btn" id="k-served">Recently Served</button></div><div id="k-off"></div>' +
         '<div class="k-board"><section class="k-col"><h3 class="k-h">To prepare <span class="muted small">tap an item when it\'s done</span></h3>' +
         '<div class="k-cards" id="k-todo"></div></section>' +
         '<section class="k-col k-ready-col"><h3 class="k-h">Ready to serve</h3><div class="k-cards" id="k-ready"></div></section></div></div>');
       root.appendChild(el);
       el.onclick = onClick;
       U.$('#k-served', el).onclick = recentlyServed;
+      U.$('#k-reprint', el).onclick = reprintList;
       draw();
     },
     refresh: function () { if (el) draw(); },
@@ -229,18 +230,63 @@
     }
   }
 
+  /* ---------- reprint a receipt ---------- */
+  // Any employee who can open the Kitchen screen can reprint a paid receipt (e.g. Enter was pressed
+  // before the receipt was printed). The copy is marked REPRINT. Sales history stays owner-controlled.
+  function reprint(o) {
+    if (!o) return;
+    POS.print.receipt(o, { reprint: true });
+  }
+
+  async function reprintList() {
+    const now = Date.now(), today = U.dayKey(now);
+    let list = [];
+    for (const d of [today, U.dayKey(now - 86400000)]) list = list.concat(await POS.db.byIndex('orders', 'day', IDBKeyRange.only(d)));
+    list = list.filter((o) => o.status === 'paid').sort((a, b) => b.paidAt - a.paidAt).slice(0, 50);
+    const body = U.h('<div><p class="muted small">Paid sales from today and yesterday, newest first. The copy prints marked REPRINT.</p>' +
+      '<div class="search-wrap sk-search"><svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+      '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input type="text" class="search" id="rp-q" placeholder="Order # or customer name..."></div>' +
+      '<div class="rp-list" id="rp-list"></div></div>');
+    const q = U.$('#rp-q', body);
+    const show = () => {
+      const s = q.value.trim().toLowerCase();
+      const rows = list.filter((o) => !s || String(o.no).indexOf(s) >= 0 || (o.name || '').toLowerCase().indexOf(s) >= 0);
+      U.$('#rp-list', body).innerHTML = rows.length ? '<table class="tbl"><thead><tr><th>#</th><th>Paid</th><th>Customer</th><th>Items</th>' +
+        '<th class="right">Total</th><th></th></tr></thead><tbody>' + rows.map((o) => '<tr><td>' + o.no + '</td><td class="nowrap">' +
+        (U.dayKey(o.paidAt) === today ? '' : 'Yesterday ') + U.fmtTime(o.paidAt) + '</td><td>' + U.esc(o.name || 'Walk-in') + '</td><td class="ellip">' +
+        U.esc(o.lines.map((l) => (l.kind === 'item' ? l.qty + 'x ' : '') + l.name).join(', ')) + '</td><td class="right">' +
+        U.money(o.totals ? o.totals.total : 0) + '</td><td class="right"><button class="btn sm primary" data-rp="' + o.id + '">Reprint</button></td></tr>').join('') +
+        '</tbody></table>' : '<p class="muted">' + (s ? 'No paid sale matches "' + U.esc(q.value.trim()) + '".' : 'No paid sales today or yesterday.') + '</p>';
+    };
+    q.oninput = show;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-rp]');
+      if (b) reprint(list.find((o) => o.id === b.getAttribute('data-rp')));
+    };
+    show();
+    U.modal({ title: 'Reprint a Receipt', body: body, cls: 'wide', buttons: [{ label: 'Close', cls: 'primary' }],
+      onOpen: () => q.focus() });
+  }
+
   async function recentlyServed() {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const list = (await POS.db.byIndex('tickets', 'servedAt', IDBKeyRange.lowerBound(start.getTime())))
       .filter((t) => t.status === 'served').sort((a, b) => b.servedAt - a.servedAt).slice(0, 20);
+    const paid = {};
+    for (const t of list) {
+      const o = await POS.db.get('orders', t.orderId);
+      if (o && o.status === 'paid') paid[t.orderId] = o;
+    }
     const body = U.h('<div>' + (list.length ? '<table class="tbl"><thead><tr><th>#</th><th>Name</th><th>Items</th><th>Ordered</th><th>Served</th><th></th></tr></thead><tbody>' +
       list.map((t) => '<tr><td>' + U.esc(t.orderNo) + '</td><td>' + U.esc(t.name) + '</td><td>' +
         U.esc(t.items.map((i) => (i.qty - (i.cancelled || 0)) + 'x ' + i.name).join(', ')) + '</td><td>' + U.fmtTime(t.createdAt) +
         '</td><td>' + U.fmtTime(t.servedAt) + ' <span class="muted small">(' + U.fmtDur((t.servedAt - t.createdAt) / 60000) + ')</span></td>' +
-        '<td class="right"><button class="btn sm" data-recall="' + t.id + '">Recall</button></td></tr>').join('') +
+        '<td class="right nowrap">' + (paid[t.orderId] ? '<button class="btn sm" data-rp="' + t.orderId + '">Reprint</button> ' : '') +
+        '<button class="btn sm" data-recall="' + t.id + '">Recall</button></td></tr>').join('') +
       '</tbody></table>' : '<p class="muted">Nothing served yet today.</p>') + '</div>');
     const m = U.modal({ title: 'Served Today (latest 20)', body: body, cls: 'wide', buttons: [{ label: 'Close', cls: 'primary' }] });
+    U.$$('[data-rp]', body).forEach((b) => { b.onclick = () => reprint(paid[b.getAttribute('data-rp')]); });
     U.$$('[data-recall]', body).forEach((b) => {
       b.onclick = async () => {
         const t = list.find((x) => x.id === b.getAttribute('data-recall'));

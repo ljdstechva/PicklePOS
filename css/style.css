@@ -529,3 +529,8 @@ html.lite .card, html.lite .modal, html.lite .toast { border-color: var(--line);
 .iv-n.low { color: var(--warn); }
 .iv-n.out { color: var(--danger); }
 .iv-btns { white-space: nowrap; }
+
+/* Kitchen > Reprint Receipt list */
+.nowrap { white-space: nowrap; }
+.rp-list { max-height: 52vh; overflow: auto; margin-top: 4px; }
+.rp-list td.ellip { max-width: 220px; }

@@ -119,6 +119,8 @@ DAILY USE
     enter amount > Complete Sale. The receipt prints, and the food and
     drinks to prepare appear on the Kitchen screen. Type the
     customer's name in the Payment window so the kitchen can call it.
+    Receipt not printed (e.g. Enter was pressed too fast) or the
+    customer wants another copy? Kitchen > "Reprint Receipt".
 
   OPEN TAB (order now, pay later)
     Tap items > "To Kitchen" (sends the order to the Kitchen screen
@@ -138,7 +140,12 @@ DAILY USE
     - Items removed from an order, or a voided order, show in red as
       CANCELLED. Don't prepare them; press "OK, Remove".
     - "Recently Served" lists today's served orders; "Recall" puts one
-      back on the board.
+      back on the board, "Reprint" prints a paid order's receipt again.
+    - "Reprint Receipt" (top right) lists today's and yesterday's paid
+      sales, newest first, including drinks and court fees that never
+      went to the kitchen. Search by order number or name and press
+      Reprint. The copy is marked REPRINT. Any employee who can open
+      the Kitchen screen can do this; no owner PIN is needed.
     - The number on the Kitchen button = orders still to prepare.
     Prefer paper? Settings > Printer > Kitchen orders can be set to
     print a kitchen slip, or both screen and slip.
