@@ -154,8 +154,11 @@ DAILY USE
     Turn it on per item: Menu > Edit the item > "Count per piece",
     then enter the pieces on hand now and when to restock (e.g.
     restock when down to 5). Only counted items appear in Inventory.
-    - Every saved tab and sale takes pieces off the count. Removing
-      an item from a tab, or voiding a sale, puts them back.
+    - Pieces come off the count the moment an item is ordered (Save
+      Tab, To Kitchen or Complete Sale), one per piece: 3 waters = 3.
+      The Kitchen screen's Served button does not change the count,
+      so nothing is taken off twice. Removing an item from a tab, or
+      voiding a sale, puts the pieces back.
     - The Sell screen shows "N left" on the item. At 0 it shows
       "Out of stock" and cannot be ordered.
     - Inventory (left side bar): "+ Receive" when a delivery comes
